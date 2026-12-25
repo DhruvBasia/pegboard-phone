@@ -1,5 +1,5 @@
 // Keeps Pegboard working without internet, and takes files that other apps share to it. build.mjs fills in the list.
-const KEEP = 'pegboard-2bdf071e78c9';
+const KEEP = 'pegboard-2dc8a45f40a6';
 const FILES = [
  "./",
  "app.css",
@@ -14,11 +14,14 @@ const FILES = [
  "js/files.js",
  "js/icons.js",
  "js/images.js",
+ "js/ocr.js",
+ "js/pdfmore.js",
  "js/pdfs.js",
  "js/stages.js",
  "js/theme.js",
  "js/tools.js",
  "js/ui.js",
+ "js/video.js",
  "manifest.webmanifest",
  "vendor/client-zip.js",
  "vendor/pdf-lib.js",
@@ -26,11 +29,14 @@ const FILES = [
  "vendor/pdfjs/pdf.worker.min.mjs",
  "vendor/qrcode.js"
 ];
+// Big parts that only some tools need. Kept once used, and kept through updates, so nobody downloads them twice.
+const LIBRARY = 'library-235aed978cf8';
 
 self.addEventListener('install', e => e.waitUntil(caches.open(KEEP).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 
-// A new version takes over the next time Pegboard is opened, never in the middle of someone's work.
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => n.startsWith('pegboard-') && n !== KEEP).map(n => caches.delete(n))))));
+// A new version waits until the page says nobody is in the middle of anything, or until Pegboard is next opened.
+self.addEventListener('message', e => { if (e.data === 'take over') self.skipWaiting(); });
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => (n.startsWith('pegboard-') && n !== KEEP) || (n.startsWith('library-') && n !== LIBRARY)).map(n => caches.delete(n))))));
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
@@ -39,10 +45,10 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   e.respondWith((async () => {
     const kept = await caches.open(KEEP);
-    const hit = await kept.match(e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: true });
+    const hit = await kept.match(e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: true }) || await (await caches.open(LIBRARY)).match(e.request, { ignoreSearch: true });
     if (hit) return hit;
     const fresh = await fetch(e.request);
-    if (fresh.ok && url.pathname.includes('/vendor/')) kept.put(e.request, fresh.clone());
+    if (fresh.status === 200 && url.pathname.includes('/vendor/')) { const copy = fresh.clone(); e.waitUntil(caches.open(LIBRARY).then(c => c.put(e.request, copy)).catch(() => {})); }
     return fresh;
   })());
 });

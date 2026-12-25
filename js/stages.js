@@ -1,6 +1,6 @@
 // The hands-on part of some tools: picking pages, moving them, signing, cropping, and the QR preview.
 // Each takes ({ el, bar, item, values, refresh }) and returns { collect, option, close }.
-import { h, icon, sheet, sortable, clamp, toast, explain, Say, choices, plural } from './ui.js';
+import { h, icon, sheet, sortable, clamp, clock, toast, explain, Say, choices, plural } from './ui.js';
 import * as pdfs from './pdfs.js';
 import * as images from './images.js';
 import { stem } from './files.js';
@@ -364,4 +364,76 @@ export async function qr({ el, values }) {
       },
     }),
   };
+}
+
+// ------------------------------------------------------------ trimming
+
+export async function trim({ el, bar, item }) {
+  const url = URL.createObjectURL(item.file), view = h('video', { playsInline: true, preload: 'auto', 'aria-label': 'The video' });
+  const gone = () => { view.pause(); view.removeAttribute('src'); view.load(); URL.revokeObjectURL(url); };
+  view.src = url;
+  try {
+    await new Promise((ok, no) => {
+      view.onloadedmetadata = ok; view.onerror = no; setTimeout(no, 15000);
+      view.load(); // iPhones wait to be told
+    });
+  } catch { gone(); throw new Say(`${item.name} can’t be played on this phone, so it can’t be trimmed here. Try the Windows app.`); }
+  if (!Number.isFinite(view.duration)) { // some recordings don't say how long they are until they've been read to the end
+    await new Promise(ok => { view.ondurationchange = () => Number.isFinite(view.duration) && ok(); setTimeout(ok, 8000); view.currentTime = 1e7; });
+    view.currentTime = 0;
+  }
+  const long = view.duration;
+  if (!Number.isFinite(long) || !view.videoWidth) { gone(); throw new Say(`${item.name} can’t be trimmed here. Try the Windows app.`); }
+  const span = item.span ??= { from: 0, to: long }, least = Math.min(.2, long / 2);
+  const left = h('button', { cls: 'end from', role: 'slider', 'aria-label': 'Start' }), right = h('button', { cls: 'end to', role: 'slider', 'aria-label': 'End' });
+  const inside = h('div', { cls: 'inside' }), now = h('span', { cls: 'now' }), stills = h('div', { cls: 'stills' }), strip = h('div', { cls: 'strip' }, stills, inside, now, left, right), says = h('p', { cls: 'center' });
+  let playing = false, wanted = null;
+  const draw = () => {
+    const a = span.from / long * 100, b = span.to / long * 100;
+    left.style.left = inside.style.left = `${a}%`; right.style.left = `${b}%`; inside.style.width = `${b - a}%`;
+    [[left, span.from], [right, span.to]].forEach(([x, t]) => { x.setAttribute('aria-valuenow', t.toFixed(1)); x.setAttribute('aria-valuetext', clock(t)); x.setAttribute('aria-valuemax', long.toFixed(1)); });
+    says.textContent = `${clock(span.from)} to ${clock(span.to)}. The clip is ${(span.to - span.from).toFixed(1)} seconds.`;
+  };
+  // One jump at a time: a phone can't keep up with a finger otherwise.
+  const seek = t => { wanted = t; if (!view.seeking) { view.currentTime = wanted; wanted = null; } };
+  view.onseeked = () => { if (wanted !== null) seek(wanted); };
+  const set = (side, t) => { if (side === 'from') span.from = clamp(t, 0, span.to - least); else span.to = clamp(t, span.from + least, long); draw(); seek(side === 'from' ? span.from : Math.max(0, span.to - .05)); };
+  for (const [x, side] of [[left, 'from'], [right, 'to']]) {
+    x.onpointerdown = e => {
+      e.preventDefault(); x.setPointerCapture(e.pointerId); stop();
+      const R = strip.getBoundingClientRect(), off = e.clientX - (R.left + span[side] / long * R.width);
+      x.onpointermove = v => set(side, (v.clientX - off - R.left) / R.width * long);
+      x.onpointerup = x.onpointercancel = () => { x.onpointermove = null; };
+    };
+    x.onkeydown = e => { const by = { ArrowLeft: -.1, ArrowRight: .1 }[e.key]; if (by) { e.preventDefault(); stop(); set(side, span[side] + by); } };
+  }
+  stills.onpointerdown = inside.onpointerdown = e => { const R = strip.getBoundingClientRect(); stop(); seek(clamp((e.clientX - R.left) / R.width, 0, 1) * long); };
+  const tool = (ic, label, act) => h('button', { cls: 'tool', onclick: act }, icon(ic), h('span', {}, label));
+  const play = tool('play', 'Play clip', () => { if (playing) { stop(); return; } if (view.currentTime < span.from || view.currentTime > span.to - .1) view.currentTime = span.from; playing = true; face(); view.play().catch(() => stop()); });
+  const face = () => { play.replaceChildren(icon(playing ? 'pause' : 'play'), h('span', {}, playing ? 'Pause' : 'Play clip')); };
+  const stop = () => { playing = false; view.pause(); face(); };
+  let frame = 0;
+  const tick = () => { now.style.left = `${clamp(view.currentTime / long, 0, 1) * 100}%`; if (playing && view.currentTime >= span.to) { stop(); view.currentTime = span.from; } frame = requestAnimationFrame(tick); };
+  view.onended = stop;
+  view.onclick = () => play.click();
+  bar.replaceChildren(h('div', { cls: 'tools' }, play, tool('skip-back', 'Start here', () => set('from', view.currentTime)), tool('skip-forward', 'End here', () => set('to', view.currentTime))));
+  el.append(h('div', { cls: 'screen' }, view), strip, says);
+  draw(); tick();
+  view.currentTime = Math.min(span.from + .01, long);
+
+  // Small pictures along the strip. Nice to have, so any trouble is ignored.
+  let ended = false;
+  (async () => {
+    const v = h('video', { muted: true, playsInline: true, preload: 'auto' }), wide = Math.max(4, Math.min(10, Math.round(strip.clientWidth / (52 * view.videoWidth / view.videoHeight))));
+    v.src = url; v.load();
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no; setTimeout(no, 8000); });
+    for (let i = 0; i < wide && !ended; i++) {
+      await new Promise((ok, no) => { v.onseeked = ok; setTimeout(no, 4000); v.currentTime = long * (i + .5) / wide; });
+      const c = images.canvas(104 * v.videoWidth / v.videoHeight, 104);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      stills.append(c);
+    }
+    v.removeAttribute('src'); v.load();
+  })().catch(() => {});
+  return { collect: () => { stop(); return { from: span.from, to: span.to >= long - .02 ? long : span.to }; }, close: () => { ended = true; cancelAnimationFrame(frame); gone(); } };
 }

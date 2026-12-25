@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Pegboard",
   "short_name": "Pegboard",
-  "description": "PDF and photo tools that run on your phone. Nothing is uploaded.",
+  "description": "PDF, photo and video tools that run on your phone. Nothing is uploaded.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -23,6 +23,6 @@
     "action": "./share",
     "method": "POST",
     "enctype": "multipart/form-data",
-    "params": { "files": [{ "name": "files", "accept": ["application/pdf", "image/*", ".pdf"] }] }
+    "params": { "files": [{ "name": "files", "accept": ["application/pdf", "image/*", "video/*", ".pdf"] }] }
   }
 }

@@ -21,6 +21,7 @@ export function icon(name) {
 }
 
 export const size = b => b < 1000 ? `${b} bytes` : b < 1e6 ? `${Math.round(b / 1000)} KB` : `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`;
+export const clock = s => { const t = Math.round(s * 10) / 10, m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(t % 1 ? 1 : 0).padStart(t % 1 ? 4 : 2, '0')}`; };
 export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const breathe = () => new Promise(r => setTimeout(r)); // lets the screen update during long work

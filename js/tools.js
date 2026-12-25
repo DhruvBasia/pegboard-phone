@@ -3,6 +3,8 @@ import { Say, breathe } from './ui.js';
 import { stem } from './files.js';
 import * as pdfs from './pdfs.js';
 import * as images from './images.js';
+import * as more from './pdfmore.js';
+import * as video from './video.js';
 
 const choice = (key, label, list, value = list[0][0], extra = {}) => ({ type: 'choice', key, label, list, value, ...extra });
 const field = (type, key, label, value = '', extra = {}) => ({ type, key, label, value, ...extra });
@@ -34,7 +36,19 @@ async function eachPhoto(items, progress, job) {
   return made;
 }
 
-export const GROUPS = [['pdf', 'PDF'], ['image', 'Photos']];
+/** The same for whole files. Several of them can go in, and one bad one doesn't stop the rest. */
+async function eachFile(items, job) {
+  const made = [], missed = [];
+  for (const item of items) {
+    try { made.push(...[await job(item)].flat()); } catch (e) { if (items.length === 1 || !(e instanceof Say)) throw e; missed.push(e.message); }
+    await breathe();
+  }
+  if (!made.length) throw new Say(missed[0]);
+  made.missed = missed;
+  return made;
+}
+
+export const GROUPS = [['pdf', 'PDF'], ['image', 'Photos'], ['video', 'Video']];
 
 export const TOOLS = [
   { id: 'sign', group: 'pdf', name: 'Sign a PDF', brief: 'Draw your signature with a finger', icon: 'signature', accepts: ['pdf'], stage: 'sign', action: 'Save signed PDF',
@@ -86,6 +100,46 @@ export const TOOLS = [
       const { made, count } = await pdfs.toPictures(item, v, progress);
       return made.map(m => ({ name: `${stem(item.name)}${count > 1 ? ` page ${String(m.page).padStart(String(count).length, '0')}` : ''}.${v.format}`, blob: m.blob }));
     } },
+  { id: 'compress-pdf', group: 'pdf', name: 'Compress a PDF', short: 'Compress', icon: 'file-archive', accepts: ['pdf'], multi: true, action: 'Compress',
+    desc: 'Make a PDF smaller, or small enough for a form’s KB limit.',
+    options: [
+      choice('mode', 'How small', [['balanced', 'Smaller'], ['strong', 'Much smaller'], ['limit', 'Under a set size']]),
+      choice('limit', 'Largest size', [[100, '100 KB'], [200, '200 KB'], [500, '500 KB'], [1000, '1 MB'], ['own', 'Other']], 200, { when: ['mode', 'limit'] }),
+      field('number', 'own', 'Largest size in KB', 300, { when: ['mode', 'limit'], also: ['limit', 'own'] }),
+    ],
+    run: (items, v, progress) => {
+      const limit = 1000 * (v.mode !== 'limit' ? 0 : v.limit === 'own' ? whole(v.own, 'The size in KB', 5, 100000) : v.limit);
+      return eachFile(items, async item => ({ name: `${stem(item.name)} compressed.pdf`, ...await more.compress(item, { mode: v.mode, limit }, progress) }));
+    } },
+  { id: 'read', group: 'pdf', name: 'Read text from scans', short: 'Read scans', icon: 'scan-text', accepts: ['pdf', 'image'], multi: true, action: 'Read text',
+    desc: 'Pull printed text out of scans and photos, in English and Hindi. The first time, it downloads a reader of about 8 MB.',
+    options: [
+      choice('lang', 'Language on the page', [['eng', 'English'], ['eng+hin', 'Hindi and English']]),
+      choice('output', 'Save as', [['text', 'Text'], ['pdf', 'PDF you can search']]),
+    ],
+    run: async (items, v, progress) => {
+      const { read } = await import('./ocr.js');
+      return (await read(items, v, progress)).map(r => ({ name: `${stem(r.item.name)} ${v.output === 'pdf' ? 'searchable.pdf' : 'text.txt'}`, blob: r.blob, text: r.text, note: r.note }));
+    } },
+  { id: 'pdf-to-text', group: 'pdf', name: 'PDF to text', icon: 'file-text', accepts: ['pdf'], action: 'Get the text',
+    desc: 'Take all the text out of a PDF, to copy or save.',
+    run: async ([item], v, progress) => { const text = await more.text(item, progress); return [{ name: `${stem(item.name)}.txt`, blob: new Blob([text], { type: 'text/plain' }), text }]; } },
+  { id: 'pull-pictures', group: 'pdf', name: 'Pull out pictures', short: 'Get pictures', icon: 'image-down', accepts: ['pdf'], action: 'Get the pictures',
+    desc: 'Save the pictures inside a PDF at their original quality.',
+    run: async ([item], v, progress) => {
+      const made = await more.pictures(item, progress);
+      return made.map((m, i) => ({ name: `${stem(item.name)} picture${made.length > 1 ? ` ${String(i + 1).padStart(String(made.length).length, '0')}` : ''}.${m.ext}`, blob: m.blob, w: m.w, h: m.h }));
+    } },
+  { id: 'protect', group: 'pdf', name: 'Add a password', short: 'Lock', icon: 'lock', accepts: ['pdf'], multi: true, action: 'Lock PDF',
+    desc: 'Make a PDF ask for a password. Keep it somewhere safe, as it can’t be recovered.',
+    options: [field('secret', 'password', 'Password')],
+    run: (items, v, progress) => {
+      if (!v.password) throw new Say('Type a password first.');
+      return eachFile(items, async item => ({ name: `${stem(item.name)} locked.pdf`, blob: await more.protect(item, v.password, progress), sealed: true }));
+    } },
+  { id: 'unlock', group: 'pdf', name: 'Remove a password', short: 'Unlock', icon: 'lock-open', accepts: ['pdf'], multi: true, action: 'Unlock PDF',
+    desc: 'Take the password off a PDF you can already open.',
+    run: (items, v, progress) => eachFile(items, async item => ({ name: `${stem(item.name)} unlocked.pdf`, blob: await more.unlock(item, progress) })) },
   { id: 'watermark', group: 'pdf', name: 'Watermark', icon: 'stamp', accepts: ['pdf'], multi: true, action: 'Add watermark',
     desc: 'Print words across every page.',
     options: [
@@ -199,4 +253,16 @@ export const TOOLS = [
       choice('format', 'Save as', [['png', 'PNG picture'], ['svg', 'SVG for print']]),
     ],
     run: async (_items, v, progress, { code }) => [await code(v.format)] },
+
+  { id: 'trim', group: 'video', name: 'Trim a video', brief: 'Keep just the part you want', icon: 'scissors', accepts: ['video'], stage: 'trim', action: 'Save clip',
+    desc: 'Keep just the part of a video you want. Best with short videos.',
+    options: [choice('cut', 'Cut', [['exact', 'At the exact moment'], ['fast', 'Fast, full quality']])],
+    run: async ([item], v, progress, { from, to }) => [await video.trim(item, { from, to, cut: v.cut }, progress)] },
+  { id: 'mute', group: 'video', name: 'Remove sound', icon: 'volume-x', accepts: ['video'], action: 'Remove sound',
+    desc: 'Make a silent copy of a video at the same quality.',
+    run: async ([item], v, progress) => [await video.mute(item, progress)] },
+  { id: 'audio', group: 'video', name: 'Save audio', icon: 'music', accepts: ['video'], action: 'Save audio',
+    desc: 'Take the sound out of a video.',
+    options: [choice('format', 'Save as', [['mp3', 'MP3'], ['m4a', 'M4A'], ['wav', 'WAV']])],
+    run: async ([item], v, progress) => [await video.audio(item, v.format, progress)] },
 ];

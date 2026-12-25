@@ -4,7 +4,7 @@ import * as images from './images.js';
 
 const here = path => new URL(`../vendor/${path}`, import.meta.url).href;
 let maker, viewer;
-const writing = () => maker ??= import('../vendor/pdf-lib.js');
+export const writing = () => maker ??= import('../vendor/pdf-lib.js');
 const drawing = () => viewer ??= import('../vendor/pdfjs/pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = here('pdfjs/pdf.worker.min.mjs'); return m; });
 
 const bad = name => new Say(`${name} couldn’t be opened. It may be damaged, or not really a PDF.`);
@@ -48,7 +48,7 @@ export function close(item) {
 }
 
 /** The PDF ready for changing. */
-async function edit(item) {
+export async function edit(item) {
   const { PDFDocument } = await writing();
   await view(item); // checks the password, and that it opens at all
   let doc;
@@ -59,7 +59,7 @@ async function edit(item) {
   return doc;
 }
 
-async function fresh() {
+export async function fresh() {
   const { PDFDocument } = await writing();
   const doc = await PDFDocument.create();
   doc.setProducer('Pegboard');
@@ -67,7 +67,7 @@ async function fresh() {
   return doc;
 }
 
-const finish = async doc => new Blob([await doc.save({ updateFieldAppearances: false, addDefaultPage: false })], { type: 'application/pdf' });
+export const finish = async doc => new Blob([await doc.save({ updateFieldAppearances: false, addDefaultPage: false })], { type: 'application/pdf' });
 
 /** Draws a page onto a canvas `width` pixels wide, or at a `scale`. */
 export async function render(item, index, { width, scale, turn = 0 }) {
@@ -322,7 +322,7 @@ function seen(page) {
 /** Puts a picture on a page with its middle at (cx, cy), leaning `lean` degrees to the left. */
 function stamp(lib, page, art, cx, cy, w, h2, lean = 0, opacity = 1) {
   const s = seen(page), angle = (s.turn + lean) * Math.PI / 180, [x, y] = s.at(cx, cy);
-  page.drawImage(art, {
+  page[art instanceof lib.PDFEmbeddedPage ? 'drawPage' : 'drawImage'](art, {
     x: x - (w / 2 * Math.cos(angle) - h2 / 2 * Math.sin(angle)), y: y - (w / 2 * Math.sin(angle) + h2 / 2 * Math.cos(angle)),
     width: w, height: h2, rotate: lib.degrees(s.turn + lean), opacity,
   });
@@ -381,6 +381,18 @@ export async function number(item, { position, style, first, pages }, progress) 
     const x = position.endsWith('left') ? edge : position.endsWith('right') ? s.w - edge - wide : (s.w - wide) / 2, y = position.startsWith('top') ? edge + big * .72 : s.h - edge;
     const [px, py] = s.at(x, y);
     page.drawText(text, { x: px, y: py, size: big, font, rotate: lib.degrees(s.turn), color: lib.rgb(.2, .22, .26) });
+  }
+  return finish(doc);
+}
+
+/** Lays text that can't be seen over pages, so a scan can be searched and copied from. */
+export async function addText(item, layers) {
+  const lib = await writing();
+  let doc;
+  if (item.kind === 'pdf') doc = await edit(item); else { doc = await fresh(); await addPhoto(doc, item, { paper: 'fit', margin: 'none' }); }
+  for (const l of layers) {
+    const [art] = await doc.embedPdf(l.bytes), page = doc.getPage(l.page), s = seen(page);
+    stamp(lib, page, art, s.w / 2, s.h / 2, s.w, s.h);
   }
   return finish(doc);
 }

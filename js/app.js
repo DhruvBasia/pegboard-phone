@@ -1,15 +1,21 @@
-import { h, icon, size, toast, sheet, choices, sortable, explain, plural } from './ui.js';
+import { h, icon, size, clock, toast, sheet, choices, sortable, explain, plural } from './ui.js';
 import { TOOLS, GROUPS } from './tools.js';
 import { wrap, choose, canShare, share, download, uniqueNames, takeShared, IOS } from './files.js';
 import * as pdfs from './pdfs.js';
 import * as images from './images.js';
 import * as stages from './stages.js';
+import { still } from './video.js';
 
-const VERSION = '1.0';
+const VERSION = '1.1';
 const app = document.getElementById('app');
 const files = {}, values = {}; // kept for each tool, so going back doesn't lose anything
 let waiting = []; // files picked first, before a tool
+let fresh = null; // a newer version of the app, downloaded and waiting
 let leave = () => {};
+
+/** Thrown into work that's still going when its screen is left, so it stops. */
+class Gone extends Error { name = 'Gone'; }
+const FACE = { pdf: 'file-text', image: 'file-image', video: 'film' };
 
 const drop = item => { item.gone = true; pdfs.close(item); };
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -57,7 +63,7 @@ function home() {
       GROUPS.map(([id, title]) => {
         const list = shown.filter(t => t.group === id);
         return list.length && h('section', { cls: `g-${id}` }, h('h2', {}, title), h('ul', { cls: 'tiles' }, list.map(t => {
-          const lead = !waiting.length && ['sign', 'photos-to-pdf', 'compress'].includes(t.id);
+          const lead = !waiting.length && ['sign', 'photos-to-pdf', 'compress', 'trim'].includes(t.id);
           return h('li', { cls: lead ? 'lead' : '' }, h('a', { href: `#/${t.id}` }, h('span', { cls: 'chip' }, icon(t.icon)), h('span', { cls: 'txt' }, h('strong', {}, lead ? t.name : t.short || t.name), lead && h('span', {}, t.brief))));
         })));
       }),
@@ -71,19 +77,20 @@ function form(tool, v, changed) {
     if (!(o.key in v)) v[o.key] = o.value;
     const set = x => { v[o.key] = x; show(); changed(o.key); };
     if (o.type === 'choice') return [o, h('fieldset', { cls: 'field' }, h('legend', {}, o.label), choices(`${tool.id}-${o.key}`, o.list, v[o.key], set))];
-    const input = o.type === 'area' ? h('textarea', { rows: 3 }) : h('input', { type: 'text', inputmode: o.type === 'number' ? 'decimal' : 'text', autocomplete: 'off' });
+    const input = o.type === 'area' ? h('textarea', { rows: 3 }) : h('input', { type: 'text', inputmode: o.type === 'number' ? 'decimal' : 'text', autocomplete: 'off', ...(o.type === 'secret' ? { autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' } : {}) });
     input.value = v[o.key];
     input.dataset.key = o.key;
     if (o.placeholder) input.placeholder = o.placeholder;
     input.oninput = () => set(input.value);
     return [o, h('label', { cls: `field${o.half ? ' half' : ''}` }, h('span', {}, o.label), input, o.hint && h('small', {}, o.hint))];
   });
-  const show = () => rows.forEach(([o, row]) => { row.hidden = o.when ? !o.when.slice(1).includes(v[o.when[0]]) : false; });
+  const meets = w => !w || w.slice(1).includes(v[w[0]]);
+  const show = () => rows.forEach(([o, row]) => { row.hidden = !(meets(o.when) && meets(o.also)); });
   show();
   return h('div', { cls: 'options' }, rows.map(r => r[1]));
 }
 
-const NOUN = { pdf: 'PDF', image: 'photo' };
+const NOUN = { pdf: 'PDF', image: 'photo', video: 'video' };
 const nounFor = tool => tool.accepts.length > 1 ? 'files' : tool.multi ? `${NOUN[tool.accepts[0]]}s` : `a ${NOUN[tool.accepts[0]]}`;
 
 function toolScreen(tool) {
@@ -106,15 +113,15 @@ function toolScreen(tool) {
   const ask = () => choose(tool.accepts, Boolean(tool.multi)).then(l => { if (!left) add(l.map(wrap)); });
 
   function row(item, i) {
-    const pic = h('span', { cls: 'pic' }, icon(item.kind === 'pdf' ? 'file-text' : 'file-image')), info = h('span', { cls: 'hint' }, size(item.file.size));
+    const pic = h('span', { cls: 'pic' }, icon(FACE[item.kind])), info = h('span', { cls: 'hint' }, size(item.file.size));
     const put = u => { if (u && !item.gone) pic.replaceChildren(h('img', { src: u, alt: '' })); };
     if (item.thumb) put(item.thumb); else {
-      (item.kind === 'image' ? images.thumb(item) : pdfs.thumb(item, 0).then(u => { item.count = item.pages; return u; }))
-        .then(u => { if (item.kind === 'image') item.thumb = u; put(u); tell(); })
+      (item.kind === 'video' ? still(item) : item.kind === 'image' ? images.thumb(item) : pdfs.thumb(item, 0).then(u => { item.count = item.pages; return u; }))
+        .then(u => { if (item.kind !== 'pdf') item.thumb = u; put(u); tell(); })
         .catch(e => { item.problem = explain(e); tell(); });
     }
     const tell = () => {
-      info.textContent = item.problem || [size(item.file.size), item.pages && plural(item.pages, 'page'), item.w && `${item.w} × ${item.h}`].filter(Boolean).join(', ');
+      info.textContent = item.problem || [size(item.file.size), item.pages && plural(item.pages, 'page'), item.long && clock(item.long), item.w && `${item.w} × ${item.h}`].filter(Boolean).join(', ');
       info.className = item.problem ? 'bad' : 'hint';
     };
     tell();
@@ -177,10 +184,11 @@ function toolScreen(tool) {
     try {
       awake = await navigator.wakeLock?.request('screen').catch(() => null);
       const parts = bench?.collect?.() || {};
-      const made = await tool.run(mine, v, (part, text) => { fill.style.transform = `scaleX(${Math.max(.04, part)})`; says.textContent = text; }, parts);
+      const made = await tool.run(mine, v, (part, text) => { if (left) throw new Gone(); fill.style.transform = `scaleX(${Math.max(.04, part)})`; says.textContent = text; }, parts);
       uniqueNames(made);
-      if (!left) showResult(tool, made); else toast('Your file was ready, but you had left that tool. Run it again.');
-    } catch (e) { problem.textContent = explain(e); } finally {
+      if (left) throw new Gone();
+      showResult(tool, made);
+    } catch (e) { if (left) toast('Stopped, because you left that tool. Run it again when you’re ready.'); else problem.textContent = explain(e); } finally {
       awake?.release?.().catch(() => {});
       go.classList.remove('busy');
       main.inert = extra.inert = false;
@@ -204,8 +212,9 @@ function showResult(tool, made) {
   const urls = [], saved = { yes: false };
   const total = made.reduce((n, m) => n + m.blob.size, 0), sharing = canShare(made), many = made.length > 1;
   const face = m => {
-    const pic = h('span', { cls: 'pic' }, icon(m.blob.type === 'application/pdf' ? 'file-text' : 'file-image'));
-    if (m.blob.type.startsWith('image/')) { const u = URL.createObjectURL(m.blob); urls.push(u); pic.replaceChildren(h('img', { src: u, alt: '' })); } else {
+    const kind = m.blob.type.split('/')[0], pic = h('span', { cls: 'pic' }, icon(m.sealed ? 'lock' : { image: 'file-image', video: 'film', audio: 'music' }[kind] || 'file-text'));
+    if (m.sealed || !/^image|pdf$/.test(m.blob.type)) return pic;
+    if (kind === 'image') { const u = URL.createObjectURL(m.blob); urls.push(u); pic.replaceChildren(h('img', { src: u, alt: '' })); } else {
       const item = wrap(new File([m.blob], m.name, { type: m.blob.type }));
       pdfs.thumb(item, 0).then(u => { if (u) pic.replaceChildren(h('img', { src: u, alt: '', onload: () => pdfs.close(item) })); }).catch(() => {});
     }
@@ -213,7 +222,7 @@ function showResult(tool, made) {
   };
   const about = m => {
     const now = size(m.blob.size), less = m.was && m.blob.size < m.was * .97;
-    return less && tool.id === 'compress' ? `${now}, was ${size(m.was)}` : [now, m.w && `${m.w} × ${m.h}`].filter(Boolean).join(', ');
+    return less && tool.id.startsWith('compress') ? `${now}, was ${size(m.was)}` : [now, m.w && `${m.w} × ${m.h}`].filter(Boolean).join(', ');
   };
   sheet(many ? `${made.length} files ready` : 'Ready', close => {
     const send = h('button', { cls: 'big', onclick: async () => { await share(made); saved.yes = true; } }, icon('share'), IOS ? 'Save or share' : 'Share');
@@ -221,14 +230,19 @@ function showResult(tool, made) {
     // On an iPhone the share panel is what saves to Photos and Files. Elsewhere it's a plain download.
     const order = sharing ? (IOS ? [send, keep] : [keep, send]) : [keep];
     order[0].classList.add('go');
-    const one = !many && made[0].blob.type.startsWith('image/');
+    const one = !many && made[0].blob.type.startsWith('image/'), plays = !many && /^(video|audio)/.exec(made[0].blob.type)?.[0];
+    const player = plays && h(plays, { controls: true, playsInline: true, preload: 'metadata' });
+    if (player) { const u = URL.createObjectURL(made[0].blob); urls.push(u); player.src = u; }
+    const words = !many && made[0].text;
     return h('div', { cls: `stack g-${tool.group}` },
-      one ? h('div', { cls: 'preview' }, face(made[0]).firstChild) : null,
+      one ? h('div', { cls: 'preview' }, face(made[0]).firstChild) : player ? h('div', { cls: 'preview' }, player) : null,
+      words && h('textarea', { cls: 'words', readOnly: true, 'aria-label': 'The text' }, words.length > 60000 ? `${words.slice(0, 60000)}\n\n(The rest is in the file.)` : words),
+      words && h('button', { cls: 'big', onclick: async () => { try { await navigator.clipboard.writeText(words); toast('Copied.'); } catch { toast('Couldn’t copy. Select the text and copy it instead.'); } } }, icon('copy'), 'Copy the text'),
       h('ul', { cls: 'files made' }, made.slice(0, 5).map(m => h('li', {}, !one && face(m), h('span', { cls: 'txt' }, h('span', { cls: 'fname' }, m.name), h('span', { cls: 'hint' }, about(m)), m.note && h('span', { cls: 'hint' }, m.note))))),
       made.length > 5 && h('p', { cls: 'hint' }, `and ${made.length - 5} more, ${size(total)} in all`),
-      made.missed?.length ? h('div', { cls: 'missed' }, h('strong', {}, `${plural(made.missed.length, 'photo')} left out`), made.missed.slice(0, 4).map(t => h('p', {}, t))) : null,
+      made.missed?.length ? h('div', { cls: 'missed' }, h('strong', {}, `${plural(made.missed.length, tool.accepts[0] === 'image' ? 'photo' : 'file')} left out`), made.missed.slice(0, 4).map(t => h('p', {}, t))) : null,
       order,
-      made.every(m => /pdf|image\/(jpeg|png|webp)/.test(m.blob.type)) && h('button', { cls: 'quiet', onclick: () => {
+      made.every(m => /pdf|image\/(jpeg|png|webp)|^video/.test(m.blob.type) && !m.sealed) && h('button', { cls: 'quiet', onclick: () => {
         waiting = made.map(m => wrap(new File([m.blob], m.name, { type: m.blob.type })));
         close(); location.hash = '#/';
       } }, 'Use in another tool'));
@@ -244,7 +258,7 @@ async function route() {
   if (id === 'shared') {
     const came = (await takeShared().catch(() => [])).map(wrap);
     waiting = came.filter(f => f.kind);
-    if (came.length > waiting.length) toast('Pegboard takes PDFs and photos. The rest was left out.');
+    if (came.length > waiting.length) toast('Pegboard takes PDFs, photos and videos. The rest was left out.');
     history.replaceState(null, '', '#/');
     home();
     return;
@@ -253,6 +267,7 @@ async function route() {
   const tool = TOOLS.find(t => t.id === id);
   tool ? toolScreen(tool) : home();
   scrollTo(0, 0);
+  if (!tool) switchOver();
 }
 addEventListener('hashchange', route);
 
@@ -262,11 +277,30 @@ addEventListener('drop', e => {
   if (!e.dataTransfer.files.length) return;
   e.preventDefault();
   const came = [...e.dataTransfer.files].map(wrap).filter(f => f.kind);
-  if (!came.length) { toast('Pegboard takes PDFs and photos.'); return; }
+  if (!came.length) { toast('Pegboard takes PDFs, photos and videos.'); return; }
   waiting = came;
   route();
 });
 
 route();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+
+// ------------------------------------------------------------ new versions
+
+/** Switches to it only on the home screen with nothing open, so no one's work is lost. */
+function switchOver() {
+  const idle = app.classList.contains('home') && !waiting.length && !document.querySelector('dialog[open]') && !Object.values(files).some(l => l.length);
+  if (fresh && idle) { fresh.postMessage('take over'); fresh = null; }
+}
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const had = Boolean(navigator.serviceWorker.controller);
+  let once = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !once) { once = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(r => {
+    const ready = w => { if (w && navigator.serviceWorker.controller) { fresh = w; switchOver(); } };
+    ready(r.waiting);
+    r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') ready(w); }); });
+    // An app left open on the home screen for days still hears about new versions.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });
+  }).catch(e => console.warn(e));
+}
 navigator.storage?.persist?.().catch(() => {});

@@ -8,6 +8,7 @@ export function kindOf(file) {
   const ext = file.name.split('.').pop().toLowerCase();
   if (file.type === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (file.type.startsWith('image/') || /^(jpe?g|jfif|png|webp|heic|heif|avif|gif|bmp|tiff?)$/.test(ext)) return 'image';
+  if (file.type.startsWith('video/') || /^(mp4|mov|m4v|webm|mkv|3gp)$/.test(ext)) return 'video';
   return '';
 }
 
@@ -20,7 +21,7 @@ export function choose(kinds, multiple) {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = multiple;
-    input.accept = [kinds.includes('image') && 'image/*', kinds.includes('pdf') && 'application/pdf,.pdf'].filter(Boolean).join(',');
+    input.accept = [kinds.includes('image') && 'image/*', kinds.includes('pdf') && 'application/pdf,.pdf', kinds.includes('video') && 'video/*'].filter(Boolean).join(',');
     input.className = 'offscreen';
     input.tabIndex = -1;
     input.onchange = () => { done([...input.files]); input.remove(); };
