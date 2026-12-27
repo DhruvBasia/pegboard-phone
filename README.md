@@ -13,4 +13,4 @@ PDF, photo and video tools that run on the phone itself. Nothing is uploaded.
 
 On a Windows PC? [Get Pegboard for Windows](https://github.com/DhruvBasia/pegboard-app), which does more.
 
-Copyright DhruvBasia. The libraries it uses are listed with their licences in [licences.txt](licences.txt).
+Made by [Dhruv Basia](https://github.com/DhruvBasia). The libraries it uses are listed with their licences in [licences.txt](licences.txt).

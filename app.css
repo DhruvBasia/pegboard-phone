@@ -74,6 +74,7 @@ textarea { resize: vertical; display: block; }
 .lead .txt { display: grid; gap: 3px; }
 .lead strong { font-size: 18.5px; font-weight: 600; letter-spacing: -.02em; }
 .lead .txt span { color: var(--soft); font-size: 14.5px; line-height: 1.35; }
+.credit { font-weight: 550; }
 .promise { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 0 calc(8px + env(safe-area-inset-bottom)); color: var(--soft); font-size: 14.5px; }
 .promise .ic { width: 16px; height: 16px; }
 .waiting { display: grid; justify-items: start; gap: 8px; }

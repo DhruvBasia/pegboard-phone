@@ -48,6 +48,7 @@ function showMenu() {
     h('p', { cls: 'hint' }, 'Finished files stay only where you save them. Closing Pegboard clears anything you haven’t saved.'),
     !standalone && h('button', { onclick: () => { close(); showInstall(); } }, icon('smartphone'), 'Add it to your phone'),
     h('a', { cls: 'button', href: 'https://github.com/DhruvBasia/pegboard-app', target: '_blank', rel: 'noopener' }, icon('monitor'), 'Get Pegboard for Windows'),
+    h('p', { cls: 'credit' }, 'Made by ', h('a', { href: 'https://github.com/DhruvBasia', target: '_blank', rel: 'noopener' }, 'Dhruv Basia')),
     h('p', { cls: 'hint' }, `Version ${VERSION}. `, h('a', { href: 'licences.txt', target: '_blank' }, 'Licences'))));
 }
 

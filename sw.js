@@ -1,5 +1,5 @@
 // Keeps Pegboard working without internet, and takes files that other apps share to it. build.mjs fills in the list.
-const KEEP = 'pegboard-96907cab14e6';
+const KEEP = 'pegboard-6f847bfcbdc2';
 const FILES = [
  "./",
  "app.css",
