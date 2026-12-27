@@ -1,7 +1,9 @@
 // More PDF work: making them smaller, passwords, and taking out text and pictures.
 import { Say, breathe, size } from './ui.js';
 import * as images from './images.js';
-import { writing, edit, fresh, finish, view, render, close } from './pdfs.js';
+import { writing, edit, fresh, finish, view, render, close, merge } from './pdfs.js';
+import { bounds } from './formrules.js';
+import { wrap } from './files.js';
 
 const asItem = (blob, name = 'part.pdf') => ({ file: blob, name });
 
@@ -148,6 +150,39 @@ export async function compress(item, { mode, limit }, progress) {
     }
   }
   return { blob: await flatten(item, limit, p => progress(p, 'Making the pages smaller')), was, note: 'To fit the limit, its pages are now pictures, so the text can’t be selected. Look them over, as they may be rough.' };
+}
+
+/** Adds an unused part to a PDF so it reaches a form's smallest size. Its pages stay the same. */
+export async function fill(item, least) {
+  const doc = await edit(item), { PDFRawStream } = await writing();
+  doc.context.register(PDFRawStream.of(doc.context.obj({}), new Uint8Array(Math.max(1, Math.ceil(least - item.file.size + 200))).fill(32)));
+  let blob = await finish(doc);
+  if (blob.size < least) { doc.context.register(PDFRawStream.of(doc.context.obj({}), new Uint8Array(Math.ceil(least - blob.size + 100)).fill(32))); blob = await finish(doc); }
+  return blob;
+}
+
+/** One PDF from a mix of PDFs and photos, between a form's smallest and largest size. */
+export async function document(rule, files, progress) {
+  let item = files[0], made = null, note = '';
+  if (files.length > 1 || item.kind !== 'pdf') item = made = wrap(new File([await merge(files, (part, text) => progress(text))], `${rule.name}.pdf`, { type: 'application/pdf' }));
+  try {
+    const pages = (await view(item)).numPages, [least, most] = bounds(rule, pages);
+    let blob = item.file;
+    if (most < Infinity) ({ blob, note } = await compress(item, { mode: 'limit', limit: most }, (part, text) => progress(text))); else if (item.password) blob = await finish(await edit(item));
+    if (/nothing was changed/.test(note)) note = '';
+    if (blob.size < least) {
+      const small = wrap(new File([blob], `${rule.name}.pdf`, { type: 'application/pdf' }));
+      try { blob = await fill(small, least); } finally { close(small); }
+      note = `Filled out to reach ${rule.min} KB. Its pages aren’t affected.`;
+    }
+    return { blob, pages, note };
+  } finally { if (made) close(made); }
+}
+
+/** A small picture of a PDF's first page. */
+export async function face(blob) {
+  const item = asItem(blob);
+  try { const c = await render(item, 0, { width: 160 }), b = await images.encode(c, 'image/jpeg', .8); images.letGo(c); return URL.createObjectURL(b); } finally { close(item); }
 }
 
 // ------------------------------------------------------------ passwords

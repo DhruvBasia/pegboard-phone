@@ -48,9 +48,11 @@ async function eachFile(items, job) {
   return made;
 }
 
-export const GROUPS = [['pdf', 'PDF'], ['image', 'Photos'], ['video', 'Video']];
+export const GROUPS = [['form', 'Online forms'], ['pdf', 'PDF'], ['image', 'Photos'], ['video', 'Video']];
 
 export const TOOLS = [
+  { id: 'form-kit', group: 'form', name: 'Form Kit', brief: 'Photo, signature and documents to a form’s exact rules', icon: 'clipboard-check', accepts: [] },
+
   { id: 'sign', group: 'pdf', name: 'Sign a PDF', brief: 'Draw your signature with a finger', icon: 'signature', accepts: ['pdf'], stage: 'sign', action: 'Save signed PDF',
     desc: 'Draw your signature with a finger and place it. You can add text and the date too.',
     run: async ([item], v, progress, { marks }) => {

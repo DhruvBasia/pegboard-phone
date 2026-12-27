@@ -66,13 +66,13 @@ export async function under(limit, photo, w, h, { fixed = false } = {}) {
       const low = await encode(c, 'image/jpeg', fixed ? .05 : .5);
       if (low.size <= limit) {
         const top = await encode(c, 'image/jpeg', .95);
-        if (top.size <= limit) return { blob: top, w: c.width, h: c.height };
+        if (top.size <= limit) return { blob: top, w: c.width, h: c.height, quality: .95 };
         let a = fixed ? .05 : .5, b = .95, best = low;
         for (let i = 0; i < 7; i++) {
           const mid = (a + b) / 2, t = await encode(c, 'image/jpeg', mid);
           if (t.size <= limit) { a = mid; best = t; } else b = mid;
         }
-        return { blob: best, w: c.width, h: c.height };
+        return { blob: best, w: c.width, h: c.height, quality: a };
       }
       if (fixed) break;
       scale *= clamp(Math.sqrt(limit / low.size) * .98, .25, .93);

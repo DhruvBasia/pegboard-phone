@@ -5,8 +5,10 @@ import * as pdfs from './pdfs.js';
 import * as images from './images.js';
 import * as stages from './stages.js';
 import { still } from './video.js';
+import { formList, formPage, holding } from './formkit.js';
+import { document as makeDocument, face } from './pdfmore.js';
 
-const VERSION = '1.1';
+const VERSION = '1.2';
 const app = document.getElementById('app');
 const files = {}, values = {}; // kept for each tool, so going back doesn't lose anything
 let waiting = []; // files picked first, before a tool
@@ -63,7 +65,7 @@ function home() {
       GROUPS.map(([id, title]) => {
         const list = shown.filter(t => t.group === id);
         return list.length && h('section', { cls: `g-${id}` }, h('h2', {}, title), h('ul', { cls: 'tiles' }, list.map(t => {
-          const lead = !waiting.length && ['sign', 'photos-to-pdf', 'compress', 'trim'].includes(t.id);
+          const lead = !waiting.length && ['form-kit', 'sign', 'photos-to-pdf', 'compress', 'trim'].includes(t.id);
           return h('li', { cls: lead ? 'lead' : '' }, h('a', { href: `#/${t.id}` }, h('span', { cls: 'chip' }, icon(t.icon)), h('span', { cls: 'txt' }, h('strong', {}, lead ? t.name : t.short || t.name), lead && h('span', {}, t.brief))));
         })));
       }),
@@ -206,6 +208,31 @@ function toolScreen(tool) {
   if (take.length) add(take); else draw();
 }
 
+// ------------------------------------------------------------ online forms
+
+const formHost = {
+  load: () => { try { return JSON.parse(localStorage.getItem('forms')) || []; } catch { return []; } },
+  save: forms => { try { localStorage.setItem('forms', JSON.stringify(forms)); } catch { toast('This phone won’t let Pegboard remember forms. Private browsing can cause that.'); } },
+  go: id => { location.hash = id ? `#/form-kit/${id}` : '#/form-kit'; },
+  choose: (kinds, several) => choose(kinds, several).then(l => l.map(wrap)),
+  take: async files => [...files].map(wrap),
+  document: makeDocument, face: out => face(out.blob),
+  deliver: (form, made) => { uniqueNames(made); made.zip = `${form.name.replace(/[\s\\/:*?"<>|]+/g, ' ').trim() || 'Form'}.zip`; showResult(TOOLS.find(t => t.id === 'form-kit'), made); },
+};
+
+function formScreens(id) {
+  let here = true;
+  leave = () => { here = false; };
+  const frame = ({ title, back, more, main, bar }) => {
+    if (!here) return;
+    document.title = `${title} | Pegboard`;
+    app.className = 'tool g-form';
+    app.replaceChildren(h('header', { cls: 'top' }, h('a', { cls: 'round', href: `#/${back}`, 'aria-label': back ? 'All forms' : 'All tools' }, icon('arrow-left')), h('h1', {}, title), more && h('button', { cls: 'round last', 'aria-label': 'Rename or delete this form', onclick: more }, icon('ellipsis'))),
+      h('main', {}, main), bar ? h('div', { cls: 'bar' }, bar) : '');
+  };
+  return id ? formPage(formHost, frame, id) : formList(formHost, frame);
+}
+
 // ------------------------------------------------------------ what came out
 
 function showResult(tool, made) {
@@ -226,7 +253,7 @@ function showResult(tool, made) {
   };
   sheet(many ? `${made.length} files ready` : 'Ready', close => {
     const send = h('button', { cls: 'big', onclick: async () => { await share(made); saved.yes = true; } }, icon('share'), IOS ? 'Save or share' : 'Share');
-    const keep = h('button', { cls: 'big', onclick: async () => { try { await download(made); saved.yes = true; if (!IOS) toast(many ? 'Saved as one zip file in Downloads.' : 'Saved in Downloads.'); } catch (e) { toast(explain(e)); } } }, icon('download'), many ? 'Download all as a zip' : 'Download');
+    const keep = h('button', { cls: 'big', onclick: async () => { try { await download(made, made.zip); saved.yes = true; if (!IOS) toast(many ? 'Saved as one zip file in Downloads.' : 'Saved in Downloads.'); } catch (e) { toast(explain(e)); } } }, icon('download'), many ? 'Download all as a zip' : 'Download');
     // On an iPhone the share panel is what saves to Photos and Files. Elsewhere it's a plain download.
     const order = sharing ? (IOS ? [send, keep] : [keep, send]) : [keep];
     order[0].classList.add('go');
@@ -264,8 +291,8 @@ async function route() {
     return;
   }
   document.querySelectorAll('dialog').forEach(d => d.close());
-  const tool = TOOLS.find(t => t.id === id);
-  tool ? toolScreen(tool) : home();
+  const [first, second] = id.split('/'), tool = TOOLS.find(t => t.id === first);
+  if (first === 'form-kit') await formScreens(second); else tool ? toolScreen(tool) : home();
   scrollTo(0, 0);
   if (!tool) switchOver();
 }
@@ -276,6 +303,8 @@ addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('File
 addEventListener('drop', e => {
   if (!e.dataTransfer.files.length) return;
   e.preventDefault();
+  const ask = e.target.closest?.('.ask');
+  if (ask) { ask.take(e.dataTransfer.files); return; }
   const came = [...e.dataTransfer.files].map(wrap).filter(f => f.kind);
   if (!came.length) { toast('Pegboard takes PDFs, photos and videos.'); return; }
   waiting = came;
@@ -288,7 +317,7 @@ route();
 
 /** Switches to it only on the home screen with nothing open, so no one's work is lost. */
 function switchOver() {
-  const idle = app.classList.contains('home') && !waiting.length && !document.querySelector('dialog[open]') && !Object.values(files).some(l => l.length);
+  const idle = app.classList.contains('home') && !waiting.length && !document.querySelector('dialog[open]') && !Object.values(files).some(l => l.length) && !holding();
   if (fresh && idle) { fresh.postMessage('take over'); fresh = null; }
 }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
